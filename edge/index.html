@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>电机状态监测 · 边缘仪表盘</title>
+<style>
+  :root{--bg:#f5f6f8;--card:#fff;--line:#e3e6ea;--txt:#1f2937;--sub:#6b7280;
+        --x:#e74c3c;--y:#2e86de;--z:#27ae60;--warn:#f39c12;--alarm:#c0392b;--ok:#27ae60;}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--txt);font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;padding:18px}
+  .head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+  .head h1{font-size:18px;font-weight:600}
+  .pill{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:3px 12px;font-size:13px;color:var(--sub)}
+  .pill b{color:var(--txt)}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#bdc3c7;margin-right:5px;vertical-align:1px}
+  .dot.on{background:var(--ok)} .dot.alarm{background:var(--alarm)} .dot.warn{background:var(--warn)}
+  .grid{display:grid;grid-template-columns:2fr 1fr;gap:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+  .card h2{font-size:14px;font-weight:600;color:var(--sub);margin-bottom:8px}
+  canvas{width:100%;display:block}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:right}
+  th:first-child,td:first-child{text-align:left;color:var(--sub)}
+  .w{color:var(--warn);font-weight:600} .a{color:var(--alarm);font-weight:700}
+  .legend{display:flex;gap:16px;font-size:12px;color:var(--sub);margin-top:4px}
+  .sw{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:4px;vertical-align:3px}
+  .foot{margin-top:12px;color:var(--sub);font-size:12px;line-height:1.8}
+  /* ---- 诊断模型卡片 ---- */
+  .diag-btns{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px}
+  .diag-btns button{flex:1 1 44%;padding:7px 6px;font-size:12.5px;color:var(--txt);
+    background:#f7f8fa;border:1px solid var(--line);border-radius:8px;cursor:pointer;
+    font-family:inherit;transition:background .15s,border-color .15s}
+  .diag-btns button:hover{background:#eef1f5;border-color:#c9d0d8}
+  .diag-btns button:disabled{opacity:.45;cursor:progress}
+  .dhead{display:flex;align-items:center;gap:8px}
+  .dhead b{font-size:16px}
+  .dtag{font-size:11px;padding:1px 6px;border-radius:4px;border:1px solid currentColor}
+  .dbar{height:8px;background:#eef1f5;border-radius:4px;overflow:hidden;margin:7px 0 8px}
+  .dbar>i{display:block;height:100%;border-radius:4px;transition:width .35s ease}
+  .dgrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px 6px;font-size:11.5px;color:var(--sub)}
+  .dgrid b{display:block;color:var(--txt);font-size:13px;font-weight:600}
+  .dadv{margin-top:9px;padding:7px 9px;border-radius:6px;background:#f7f8fa;
+    border-left:3px solid var(--line);font-size:12px;color:#4b5563;line-height:1.6}
+  .cmimg{width:100%;border:1px solid var(--line);border-radius:6px;margin-top:8px;background:#fff}
+  details summary{cursor:pointer;font-size:12px;color:var(--sub);margin-top:10px;outline:none}
+</style>
+</head>
+<body>
+<div class="head">
+  <h1>电机状态监测</h1>
+  <span class="pill"><span id="dot" class="dot"></span><span id="conn">连接中…</span></span>
+  <span class="pill">已收 <b id="cnt">0</b> 条</span>
+  <span class="pill">最新数据 <b id="age">-</b></span>
+  <span class="pill">状态 <b id="state">-</b></span>
+</div>
+
+<div class="grid">
+  <div>
+    <div class="card" id="card-rms">
+      <h2>振动加速度 acRMS（g）· 分级按 ISO 10816</h2>
+      <canvas id="rms" height="190" style="height:190px"></canvas>
+      <div class="legend">
+        <span><span class="sw" style="background:var(--x)"></span>X 轴</span>
+        <span><span class="sw" style="background:var(--y)"></span>Y 轴</span>
+        <span><span class="sw" style="background:var(--z)"></span>Z 轴</span>
+      </div>
+    </div>
+    <div class="card" id="card-temp" style="margin-top:14px">
+      <h2>电机温度（℃）</h2>
+      <canvas id="temp" height="130" style="height:130px"></canvas>
+    </div>
+        <div class="card" id="card-wave" style="margin-top:14px">
+      <h2>原始波形 · 最近一帧（256 点 @500Hz，已去均值）</h2>
+      <canvas id="wave" height="230" style="height:230px"></canvas>
+      <div class="legend">
+        <span><span class="sw" style="background:var(--x)"></span>X 轴</span>
+        <span><span class="sw" style="background:var(--y)"></span>Y 轴</span>
+        <span><span class="sw" style="background:var(--z)"></span>Z 轴</span>
+      </div>
+      <div class="foot" id="waveinfo">等待波形…</div>
+    </div>
+
+  </div>
+  <div>
+    <div class="card">
+      <h2>最新特征值</h2>
+      <table>
+        <tr><th></th><th>RMS</th><th>Peak</th><th>峭度</th></tr>
+        <tr id="r-x"><td>X 轴</td><td>-</td><td>-</td><td>-</td></tr>
+        <tr id="r-y"><td>Y 轴</td><td>-</td><td>-</td><td>-</td></tr>
+        <tr id="r-z"><td>Z 轴</td><td>-</td><td>-</td><td>-</td></tr>
+      </table>
+      <div class="foot">
+        节点 <b id="node">-</b> · 设备运行 <b id="up">-</b><br>
+        温度 <b id="tempv">-</b> ℃<br>
+        主频 <b id="fdom">-</b> Hz · 2X <b id="h2">-</b> · 3X <b id="h3">-</b> · 质心 <b id="fc">-</b> Hz
+      </div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h2>判读参考</h2>
+      <div class="foot">
+        静置健康基线：三轴矢量和 |a| ≈ 0.004~0.007 g，判 A 级<br>
+        A ≤ 0.0136 g｜B ≤ 0.0346｜C ≤ 0.0865｜D &gt; 0.0865（ISO 10816 换算）<br>
+        学到基线后再按「基线 + 3σ / 8σ / 20σ」判偏离<br>
+        峭度 ≈ 3 为高斯分布；早期故障时峭度先升<br>
+        主频≈1X 转频；2X 明显→不对中；3X 明显→松动
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px" id="card-diag">
+      <h2>诊断模型 · 轴承故障四分类</h2>
+      <div class="foot" style="margin-top:0">
+        12 kHz 包络谱 17 维特征 → 随机森林 · 跨负载准确率 <b>99.3%</b>
+      </div>
+      <div class="diag-btns">
+        <button type="button" data-case="normal">正常样本</button>
+        <button type="button" data-case="inner">内圈故障样本</button>
+        <button type="button" data-case="ball">滚动体故障样本</button>
+        <button type="button" data-case="outer">外圈故障样本</button>
+      </div>
+      <div id="diagout" class="foot" style="margin-top:0">
+        点一个真实 CWRU 片段，交给云端模型判定。
+      </div>
+      <details>
+        <summary>混淆矩阵（左：随机划分 / 右：留出 3 HP 负载）</summary>
+        <img class="cmimg" src="/api/confusion.png" alt="confusion matrix">
+      </details>
+    </div>
+  </div>
+</div>
+
+<script>
+const C={x:'#e74c3c',y:'#2e86de',z:'#27ae60',warn:'#f39c12',alarm:'#c0392b',txt:'#6b7280',grid:'#eceff3'};
+let data=[];
+
+/* ---- 自愈机制：VSCode 内嵌浏览器等环境可能破坏页面 DOM，这里全程自检重建 ---- */
+function reportErr(m){                                   /* 页面异常回传给 collector 记日志 */
+  try{ fetch('/api/log',{method:'POST',headers:{'Content-Type':'application/json'},
+       body:JSON.stringify({m:String(m).slice(0,400)})}); }catch(_){}
+}
+window.addEventListener('error',function(e){
+  reportErr('js: '+(e.message||e.type)+' @line '+(e.lineno||'?'));
+});
+
+function canvasOf(id,h){                                 /* 画布不是 canvas 了？立即重建一个 */
+  let cv=document.getElementById(id);
+  if(cv&&cv.tagName==='CANVAS'&&cv.parentNode) return cv;
+  const ncv=document.createElement('canvas');
+  ncv.id=id; ncv.height=h; ncv.style.height=h+'px';
+  if(cv&&cv.parentNode){ cv.parentNode.replaceChild(ncv,cv); }
+  else{
+    const card=document.getElementById('card-'+id);
+    if(card) card.appendChild(ncv);
+  }
+  reportErr('canvas '+id+' 变成了 '+(cv?cv.tagName:'null')+'，已自动重建');
+  return ncv;
+}
+
+function draw(id,h,series,opt){
+  const cv=canvasOf(id,h), dpr=devicePixelRatio||1;
+  const W=cv.clientWidth||600, H=h;
+  cv.width=W*dpr; cv.height=H*dpr;
+  const g=cv.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
+  const padL=42,padR=8,padT=8,padB=18, pw=W-padL-padR, ph=H-padT-padB;
+  let lo=opt.lo, hi=opt.hi;
+  if(opt.auto){ for(const s of series) for(const v of s.vals){ if(v!=null){lo=Math.min(lo,v);hi=Math.max(hi,v);} }
+    if(hi-lo<1e-6) hi=lo+1; const m=(hi-lo)*0.15; lo-=m; hi+=m;
+    if(opt.hiCap!=null) hi=Math.min(hi,opt.hiCap); }        /* 尖峰把 Y 轴撑得过大时封顶 */
+  const X=i=>padL+pw*i/Math.max(1,opt.n-1);
+  const Y=v=>padT+ph*(1-(v-lo)/(hi-lo));
+  const Yc=v=>Math.max(padT,Math.min(padT+ph,Y(v)));        /* 裁剪：绝不出绘图区 */
+  g.strokeStyle=C.grid; g.fillStyle=C.txt; g.font='11px sans-serif'; g.lineWidth=1;
+  for(let k=0;k<=4;k++){ const v=lo+(hi-lo)*k/4, y=Y(v);
+    g.beginPath(); g.moveTo(padL,y); g.lineTo(W-padR,y); g.stroke();
+    g.textAlign='right'; g.fillText(opt.dec!=null?v.toFixed(opt.dec):v.toFixed(3), padL-6, y+4); }
+  if(opt.lines) for(const L of opt.lines){ if(L.v<lo||L.v>hi) continue;
+    g.strokeStyle=L.c; g.setLineDash([5,4]); g.beginPath();
+    g.moveTo(padL,Y(L.v)); g.lineTo(W-padR,Y(L.v)); g.stroke(); g.setLineDash([]); }
+  for(const s of series){ g.strokeStyle=s.c; g.lineWidth=1.6; g.beginPath(); let started=false;
+    s.vals.forEach((v,i)=>{ if(v==null){started=false;return;} const x=X(i),y=Yc(v);
+      started?g.lineTo(x,y):g.moveTo(x,y); started=true; });
+    g.stroke(); }
+}
+
+let failStreak=0;
+function poll(){
+  fetch('/api/recent').then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+  .then(rows=>{
+    failStreak=0;
+    data=rows;
+    const n=Math.max(rows.length,60);
+    draw('rms',190,[{c:C.x,vals:rows.map(r=>r.rms[0])},
+                {c:C.y,vals:rows.map(r=>r.rms[1])},
+                {c:C.z,vals:rows.map(r=>r.rms[2])}],
+         {n,lo:0,hi:0.05,auto:true,hiCap:1.2,dec:3,lines:[{v:0.30,c:C.warn},{v:1.00,c:C.alarm}]});
+    draw('temp',130,[{c:'#d35400',vals:rows.map(r=>r.temp)}],{n,lo:20,hi:45,auto:true,dec:1});
+
+    const last=rows[rows.length-1];
+    if(last){
+      [['x',0],['y',1],['z',2]].forEach(([ax,i])=>{
+        const tr=document.getElementById('r-'+ax);
+        const v=last.rms[i], p=last.peak?last.peak[i]:null, k=last.kurt?last.kurt[i]:null;
+        tr.children[1].textContent=v==null?'-':v.toFixed(4);
+        tr.children[2].textContent=p==null?'-':p.toFixed(3);
+        tr.children[3].textContent=k==null?'-':k.toFixed(2);
+        tr.className = v>=1.0?'a':(v>=0.3?'w':'');
+      });
+      document.getElementById('node').textContent=last.node;
+      document.getElementById('up').textContent=last.ts_dev!=null?last.ts_dev+' s':'-';
+      document.getElementById('tempv').textContent=last.temp!=null?last.temp.toFixed(1):'-';
+
+      /* 频域：挑振动最大的那根轴展示，避免三个轴挤在一行看不清 */
+      let fi=0, mx=-1;
+      (last.rms||[]).forEach((v,i)=>{ if(v!=null&&v>mx){mx=v;fi=i;} });
+      const one=(arr,dec)=> (arr&&arr[fi]!=null)?arr[fi].toFixed(dec):'-';
+      document.getElementById('fdom').textContent=one(last.fdom,1);
+      document.getElementById('h2').textContent=one(last.h2,2);
+      document.getElementById('h3').textContent=one(last.h3,2);
+      document.getElementById('fc').textContent=one(last.fc,1);
+    }
+  }).catch(e=>{ reportErr('recent: '+e); guard(); });
+
+  fetch('/api/stats').then(r=>r.json()).then(s=>{
+    const age=s.last_rx?(s.now-s.last_rx):null;
+    const stale=(age==null||age>5);
+    document.getElementById('cnt').textContent=s.count;
+    document.getElementById('age').textContent=stale?'无数据':age.toFixed(1)+'s 前';
+    const al=data.length?data[data.length-1].alarm:0;
+    const dot=document.getElementById('dot'),conn=document.getElementById('conn'),st=document.getElementById('state');
+    if(al>=2){dot.className='dot alarm';conn.textContent='告警';st.textContent='异常';}
+    else if(stale){dot.className='dot';conn.textContent='离线（等板子数据）';st.textContent='离线';}
+    else if(al==1){dot.className='dot warn';conn.textContent='预警';st.textContent='预警';}
+    else{dot.className='dot on';conn.textContent='在线';st.textContent='正常';}
+  }).catch(e=>reportErr('stats: '+e));
+}
+
+/* 连续 3 次拿不到数据 → 说明页面状态已坏，整页自动刷新自愈 */
+function guard(){ if(++failStreak>=3){ reportErr('连续3次拉取失败，自动刷新页面'); location.reload(); } }
+function pollSafe(){ try{ poll(); }catch(e){ reportErr('poll: '+e); guard(); } }
+
+document.addEventListener('visibilitychange',function(){ if(!document.hidden) pollSafe(); });
+/* ================= 原始波形（/api/wave） ================= */
+let lastWave=null;
+
+function drawWave(f){
+  const info=document.getElementById('waveinfo');
+  if(!f||!f.axes||f.axes.length<3||!f.axes[0]||!f.axes[0].length){
+    if(info) info.textContent='暂无波形帧（板子每 5 秒发一帧，稍等）';
+    return;
+  }
+  lastWave=f;
+  const cols=[C.x,C.y,C.z], names=['X','Y','Z'];
+  let pp=0;
+  const S=f.axes.map(function(v,i){
+    let m=0; for(let k=0;k<v.length;k++) m+=v[k]; m/=v.length;
+    const g=v.map(function(q){ return (q-m)/2048; });   /* LSB → g，去直流 */
+    let s2=0; for(let k=0;k<g.length;k++) s2+=g[k]*g[k];
+    const sd=Math.sqrt(s2/g.length);
+    pp=Math.max(pp, Math.max.apply(null,g)-Math.min.apply(null,g));
+    return {c:cols[i], vals:g, sd:sd};
+  });
+  /* Y 轴自适应 + 封顶：小振动时放大细节，大冲击时不被撑爆 */
+  draw('wave',230,S,{n:f.n,lo:-0.02,hi:0.02,auto:true,dec:3,hiCap:3});
+
+  const sdTxt=S.map(function(s,i){ return names[i]+' σ='+s.sd.toFixed(3); }).join(' · ');
+  if(info) info.innerHTML='seq <b>'+f.seq+'</b> · 板钟 <b>'+(f.tick/1000).toFixed(1)+'</b> s · 峰峰值 <b>'+pp.toFixed(3)+
+    '</b> g · '+sdTxt+' · 收到 '+(f.age!=null?f.age.toFixed(1):'?')+'s 前';
+}
+
+function pollWave(){
+  fetch('/api/wave').then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+  .then(function(frames){
+    if(!frames||!frames.length){ drawWave(null); return; }
+    drawWave(frames[frames.length-1]);          /* 取最新一帧 */
+  }).catch(function(e){ reportErr('wave: '+e); });
+}
+pollWave(); setInterval(pollWave,2000);
+
+pollSafe(); setInterval(pollSafe,1000);
+
+/* ================= 诊断模型演示（/api/diag → 8100 推理服务） ================= */
+function diagRender(d){
+  const box=document.getElementById('diagout');
+  if(!box) return;
+  box.innerHTML='';
+  if(!d||d.error){
+    box.textContent='诊断失败：'+((d&&d.error)||'无响应');
+    return;
+  }
+  const bad=(d.label!=='normal');
+  const col=bad?'#c0392b':'#27ae60';
+  const pct=Math.round(d.confidence*100);
+
+  const head=document.createElement('div'); head.className='dhead';
+  const nm=document.createElement('b'); nm.textContent=d.cn; nm.style.color=col;
+  const tag=document.createElement('span'); tag.className='dtag'; tag.style.color=col;
+  tag.textContent=d.ok?'与真值一致':'与真值不符';
+  head.appendChild(nm); head.appendChild(tag); box.appendChild(head);
+
+  const bar=document.createElement('div'); bar.className='dbar';
+  const fill=document.createElement('i');
+  fill.style.width=pct+'%'; fill.style.background=col;
+  bar.appendChild(fill); box.appendChild(bar);
+
+  const sub=document.createElement('div');
+  sub.textContent='置信度 '+pct+'% · '+d.windows+' 个窗口同判率 '
+    +Math.round(d.agree*100)+'% · 样本 '+d.file+'.mat（真值 '+d.truth_cn+' @ '
+    +d.rpm+' rpm）';
+  box.appendChild(sub);
+
+  const g=document.createElement('div'); g.className='dgrid';
+  [['RMS (g)',d.feat_rms.toFixed(3)],['峭度',d.feat_kurt.toFixed(2)],
+   ['BPFO 1X',d.feat_bpfo1.toFixed(2)],['BPFI 1X',d.feat_bpfi1.toFixed(2)],
+   ['BSF 1X',d.feat_bsf1.toFixed(2)],['最高概率',d.label]
+  ].forEach(function(it){
+    const c=document.createElement('div');
+    const v=document.createElement('b'); v.textContent=it[1];
+    c.appendChild(v); c.appendChild(document.createTextNode(it[0]));
+    g.appendChild(c);
+  });
+  box.appendChild(g);
+
+  const adv=document.createElement('div'); adv.className='dadv';
+  adv.style.borderLeftColor=col; adv.textContent=d.advice;
+  box.appendChild(adv);
+}
+
+document.querySelectorAll('.diag-btns button').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    const btns=document.querySelectorAll('.diag-btns button');
+    btns.forEach(function(b){ b.disabled=true; });
+    const box=document.getElementById('diagout');
+    if(box) box.textContent='推理中…（云端模型处理 7 个窗口）';
+    fetch('/api/diag?case='+encodeURIComponent(btn.dataset.case))
+      .then(function(r){ return r.json(); })
+      .then(diagRender)
+      .catch(function(e){
+        const b2=document.getElementById('diagout');
+        if(b2) b2.textContent='请求失败：'+e+'（先确认 serve_model.py 在 8100 运行）';
+      })
+      .then(function(){ btns.forEach(function(b){ b.disabled=false; }); });
+  });
+});
+</script>
+</body>
+</html>
